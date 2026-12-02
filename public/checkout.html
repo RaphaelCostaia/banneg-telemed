@@ -181,7 +181,7 @@ function renderDeps() {
       </div>
       <div class="row2">
         <div class="field"><label>Sexo</label><select onchange="deps[${i}].sexo=this.value">${sexo}</select></div>
-        <div class="field"><label>CPF (se ≥18)</label><input value="${d.cpf}" oninput="deps[${i}].cpf=this.value" /></div>
+        <div class="field"><label>CPF</label><input value="${d.cpf}" placeholder="000.000.000-00" inputmode="numeric" oninput="deps[${i}].cpf=this.value" /></div>
       </div>
       <div class="field"><label>Nome da mãe</label><input value="${d.mae}" oninput="deps[${i}].mae=this.value" /></div>
     </div>`).join("");
@@ -211,7 +211,10 @@ async function enviar() {
     ddd: cel.slice(0, 2), telefone: cel.slice(2) };
   if (!t.nome || t.cpf.replace(/\D/g, "").length !== 11) return erro("Confira seu nome e CPF (11 dígitos).");
   if (!t.nascimento || !t.sexo || !t.estciv || !t.mae) return erro("Preencha nascimento, sexo, estado civil e nome da mãe.");
-  for (const [i, d] of deps.entries()) if (!d.nome || !d.nascimento) return erro(`Preencha nome e nascimento do dependente ${i + 1}.`);
+  for (const [i, d] of deps.entries()) {
+    if (!d.nome || !d.nascimento) return erro(`Preencha nome e nascimento do dependente ${i + 1}.`);
+    if ((d.cpf || "").replace(/\D/g, "").length !== 11) return erro(`Informe o CPF (11 dígitos) do dependente ${i + 1}. A operadora exige CPF de todos os beneficiários, inclusive menores (o CPF é gratuito e emitido no nascimento).`);
+  }
   if (!document.getElementById("consent").checked) return erro("Marque a autorização para continuar.");
 
   const btn = document.getElementById("submit");

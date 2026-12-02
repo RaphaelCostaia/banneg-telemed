@@ -512,6 +512,9 @@ async function criarVendaPF(b, vendedorNome) {
   for (const d of dependentes) {
     const e = validarNomeANS(d.nome);
     if (e) throw httpErro(400, `Dependente "${d.nome || ""}": ${e}`);
+    // A operadora (Medicar) exige CPF de todos os beneficiários, inclusive menores.
+    if (onlyDigits(d.cpf).length !== 11)
+      throw httpErro(400, `Dependente "${d.nome || ""}": CPF obrigatório (11 dígitos). A operadora exige CPF de todos os beneficiários, inclusive menores.`);
   }
 
   // Idempotência por externalId
