@@ -1189,6 +1189,32 @@ app.post("/api/vendas/:id/excluir", async (req, res) => {
   }
 });
 
+// remover um dependente da venda (ex.: menor sem CPF que a Medicar não aceita).
+// A venda continua; na próxima liberação o protocolo vai sem essa pessoa.
+app.delete("/api/vendas/:id/dependentes/:depId", (req, res) => {
+  try {
+    if (req.usuario?.papel !== "admin")
+      return res.status(403).json({ erro: "Apenas administradores podem remover dependentes." });
+    const vendaId = Number(req.params.id);
+    const depId = Number(req.params.depId);
+    const venda = qVenda.get(vendaId);
+    if (!venda) return res.status(404).json({ erro: "Venda não encontrada." });
+    if (venda.excluida) return res.status(400).json({ erro: "Venda excluída." });
+    const dep = db.prepare("SELECT * FROM dependentes WHERE id=? AND venda_id=?").get(depId, vendaId);
+    if (!dep) return res.status(404).json({ erro: "Dependente não encontrado nesta venda." });
+    if (dep.liberado)
+      return res.status(400).json({ erro: "Dependente já está liberado na Medicar — remova/bloqueie pelo portal, não por aqui." });
+
+    const por = req.usuario?.nome || req.usuario?.login || null;
+    logEvento("dependente_removido", vendaId, { por, snapshot: dep });
+    db.prepare("DELETE FROM dependentes WHERE id=?").run(depId);
+
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ erro: e.message });
+  }
+});
+
 // reenviar manualmente o callback de pagamento ao N8N (ex.: venda que não disparou)
 app.post("/api/vendas/:id/reenviar-webhook", async (req, res) => {
   try {

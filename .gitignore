@@ -7,3 +7,6 @@ data/*.db-*
 # Documentos com token — NUNCA commitar
 INFORMATIVO_N8N_Nivel2.md
 RESPOSTA_SOCIO_Nivel2.md
+
+# Relato com dados pessoais de cliente (CPF, e-mail) — NUNCA commitar
+RELATO_MEDICAR_venda15.md

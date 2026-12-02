@@ -843,9 +843,22 @@ async function confirmarBloqueio(id, btn) {
   } catch (e) { toast("Falha: " + e.message, "bad"); btn.disabled=false; btn.textContent="Confirmar bloqueio"; }
 }
 
+async function removerDependente(vendaId, depId, nome, btn) {
+  if (!confirm(`Remover "${nome}" da venda #${vendaId}?\n\nUse para tirar um dependente que a Medicar não aceita (ex.: menor sem CPF).\nA venda continua e, na próxima liberação, o protocolo vai sem essa pessoa.\nIsto não altera o valor cobrado no Asaas.`)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api(`/api/vendas/${vendaId}/dependentes/${depId}`, { method:"DELETE" });
+    if (r.erro) throw new Error(r.erro);
+    toast(`"${nome}" removido da venda.`, "ok");
+    await detalhe(vendaId);
+    carregar();
+  } catch (e) { toast("Falha ao remover: " + e.message, "bad"); if (btn) btn.disabled=false; }
+}
+
 async function detalhe(id) {
   const v = await api(`/api/vendas/${id}`);
-  const deps = v.dependentes.map(d => `<li>${d.nome} — ${META.graus?.[d.grau_parentesco]||d.grau_parentesco} ${d.liberado?'<span class="badge green">liberado</span>':''} ${d.protheus_erro?`<span class="badge red">erro</span>`:''}</li>`).join("") || "<li class='muted'>Sem dependentes</li>";
+  const podeRemoverDep = ME.papel==="admin" && v.tipo_pessoa!=="juridica" && v.status_liberacao!=="liberado";
+  const deps = v.dependentes.map(d => `<li>${d.nome} — ${META.graus?.[d.grau_parentesco]||d.grau_parentesco}${d.cpf?` <span class="muted mono" style="font-size:12px">CPF ${d.cpf}</span>`:' <span class="badge amber">sem CPF</span>'} ${d.liberado?'<span class="badge green">liberado</span>':''} ${d.protheus_erro?`<span class="badge red">erro</span>`:''}${podeRemoverDep && !d.liberado?` <button class="btn sm icon danger" title="Remover este dependente da venda" aria-label="Remover dependente" onclick="removerDependente(${v.id},${d.id},'${(d.nome||'').replace(/'/g,"\\'")}',this)">🗑</button>`:''}</li>`).join("") || "<li class='muted'>Sem dependentes</li>";
   const cob = v.cobrancas.map(c => `<tr><td>${fmtData(c.due_date)}</td><td>${BRL(c.value)}</td><td>${badge(COB_BADGE,c.status)}</td></tr>`).join("");
   document.getElementById("modalBox").innerHTML = `
     <h2 style="margin-top:0">${v.titular_nome}</h2>
