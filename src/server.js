@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { db, logEvento } from "./db.js";
 import { asaas } from "./asaas.js";
-import { liberarVenda, liberarEmpresa, bloquearBeneficiario, desbloquearBeneficiario, obterMatricula, protheusConfig } from "./protheus.js";
+import { liberarVenda, liberarEmpresa, incluirDependentes, bloquearBeneficiario, desbloquearBeneficiario, obterMatricula, protheusConfig } from "./protheus.js";
 import { PLANOS, getPlano, calcularValor, calcularValorEmpresa, precoPorVidaPME, FAIXAS_PME, PME_LIMITE_COTACAO, FORMAS_PAGAMENTO, GRAUS_PARENTESCO, ESTADOS_CIVIS, SEXOS, BILLING_TYPES, MOTIVOS_BLOQUEIO, validarNomeANS } from "./planos.js";
 import { seedAdmin, autenticar, criarSessao, obterSessao, destruirSessao, parseCookies, verificarApiKey } from "./auth.js";
 
@@ -1214,6 +1214,82 @@ app.delete("/api/vendas/:id/dependentes/:depId", (req, res) => {
 
     res.json({ ok: true });
   } catch (e) {
+    res.status(500).json({ erro: e.message });
+  }
+});
+
+// adicionar um dependente a uma venda PF existente (ex.: incluir filho que agora tem CPF).
+// Só grava no sistema; a inclusão na Medicar é feita depois por /incluir-dependentes.
+app.post("/api/vendas/:id/dependentes", (req, res) => {
+  try {
+    if (req.usuario?.papel !== "admin")
+      return res.status(403).json({ erro: "Apenas administradores podem adicionar dependentes." });
+    const vendaId = Number(req.params.id);
+    const venda = qVenda.get(vendaId);
+    if (!venda) return res.status(404).json({ erro: "Venda não encontrada." });
+    if (venda.excluida) return res.status(400).json({ erro: "Venda excluída." });
+    if (venda.tipo_pessoa === "juridica")
+      return res.status(400).json({ erro: "Esta venda é de empresa; use o fluxo de vidas/colaboradores." });
+
+    const plano = getPlano(venda.tipo_plano);
+    const atuais = db.prepare("SELECT COUNT(*) c FROM dependentes WHERE venda_id=?").get(vendaId).c;
+    if (plano && atuais >= plano.maxDependentes)
+      return res.status(400).json({ erro: `O plano ${plano.nome} permite no máximo ${plano.maxDependentes} dependente(s). Já há ${atuais}.` });
+
+    const b = req.body || {};
+    const nome = (b.nome || "").trim();
+    const eNome = validarNomeANS(nome);
+    if (eNome) return res.status(400).json({ erro: `Dependente: ${eNome}` });
+    if (onlyDigits(b.cpf).length !== 11)
+      return res.status(400).json({ erro: "CPF obrigatório (11 dígitos). A operadora exige CPF de todos os beneficiários, inclusive menores." });
+    if (!b.nascimento) return res.status(400).json({ erro: "Informe a data de nascimento." });
+
+    const info = db.prepare(
+      `INSERT INTO dependentes (venda_id, nome, cpf, nascimento, sexo, estciv, grau_parentesco, mae) VALUES (?,?,?,?,?,?,?,?)`
+    ).run(vendaId, nome, onlyDigits(b.cpf), toYmd(b.nascimento), b.sexo || null, b.estciv || null, b.grau || "11", (b.mae || "").trim() || null);
+    const por = req.usuario?.nome || req.usuario?.login || null;
+    logEvento("dependente_adicionado", vendaId, { por, dep_id: Number(info.lastInsertRowid), nome });
+
+    res.json({ ok: true, id: Number(info.lastInsertRowid) });
+  } catch (e) {
+    res.status(500).json({ erro: e.message });
+  }
+});
+
+// incluir na Medicar os dependentes pendentes de uma família JÁ EXISTENTE (titular já com matrícula).
+// Nunca reenvia o titular. Se o titular ainda não tem matrícula -> 409 (aguardar aprovação).
+app.post("/api/vendas/:id/incluir-dependentes", async (req, res) => {
+  try {
+    if (req.usuario?.papel !== "admin")
+      return res.status(403).json({ erro: "Apenas administradores podem incluir dependentes." });
+    const vendaId = Number(req.params.id);
+    const venda = qVenda.get(vendaId);
+    if (!venda) return res.status(404).json({ erro: "Venda não encontrada." });
+    if (venda.excluida) return res.status(400).json({ erro: "Venda excluída." });
+    if (venda.tipo_pessoa === "juridica")
+      return res.status(400).json({ erro: "Esta venda é de empresa; use o fluxo de vidas/colaboradores." });
+
+    const deps = qDeps.all(vendaId);
+    const pend = deps.filter((d) => !d.liberado);
+    if (!pend.length) return res.status(400).json({ erro: "Nenhum dependente pendente para incluir." });
+
+    const r = await incluirDependentes(venda, deps);
+    const okDep = db.prepare("UPDATE dependentes SET liberado=1, protheus_erro=NULL WHERE id=?");
+    const errDep = db.prepare("UPDATE dependentes SET protheus_erro=? WHERE id=?");
+    let todos = true;
+    for (const d of r.dependentes) {
+      if (d.ok) okDep.run(d.id);
+      else { errDep.run(d.erro, d.id); todos = false; }
+    }
+    if (r.matric && !venda.protheus_matric)
+      db.prepare("UPDATE vendas SET protheus_matric=?, updated_at=datetime('now') WHERE id=?").run(r.matric, vendaId);
+    db.prepare("UPDATE vendas SET liberacao_erro=?, updated_at=datetime('now') WHERE id=?")
+      .run(todos ? null : "Falha ao incluir um ou mais dependentes.", vendaId);
+
+    logEvento("inclusao_dependentes", vendaId, { por: req.usuario?.nome || null, ...r });
+    res.json({ ok: todos, matric: r.matric, dependentes: r.dependentes, dryRun: r.dryRun });
+  } catch (e) {
+    if (e.titularPendente) return res.status(409).json({ erro: e.message, titularPendente: true });
     res.status(500).json({ erro: e.message });
   }
 });

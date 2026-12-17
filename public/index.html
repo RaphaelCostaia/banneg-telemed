@@ -855,10 +855,61 @@ async function removerDependente(vendaId, depId, nome, btn) {
   } catch (e) { toast("Falha ao remover: " + e.message, "bad"); if (btn) btn.disabled=false; }
 }
 
+function abrirAddDependente(vendaId) {
+  const grau = Object.entries(META.graus||{}).filter(([k])=>k!=="00").map(([k,g])=>`<option value="${k}">${g}</option>`).join("");
+  const sexo = `<option value="">—</option>`+Object.entries(META.sexos||{}).map(([k,g])=>`<option value="${k}">${g}</option>`).join("");
+  document.getElementById("modalBox").innerHTML = `
+    <h2 style="margin-top:0">Adicionar dependente</h2>
+    <p class="muted">A operadora exige CPF de todos os beneficiários, inclusive menores.</p>
+    <div class="field"><label>Nome completo</label><input id="ad_nome" /></div>
+    <div class="field"><label>CPF</label><input id="ad_cpf" inputmode="numeric" placeholder="000.000.000-00" /></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:140px"><label>Parentesco</label><select id="ad_grau">${grau}</select></div>
+      <div class="field" style="flex:1;min-width:140px"><label>Nascimento</label><input id="ad_nasc" type="date" /></div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:140px"><label>Sexo</label><select id="ad_sexo">${sexo}</select></div>
+      <div class="field" style="flex:1;min-width:140px"><label>Nome da mãe</label><input id="ad_mae" /></div>
+    </div>
+    <div style="margin-top:16px" class="right">
+      <button class="btn" onclick="detalhe(${vendaId})">Cancelar</button>
+      <button class="btn primary" onclick="salvarDependente(${vendaId},this)">Salvar</button>
+    </div>`;
+  document.getElementById("modalBg").classList.add("show");
+}
+
+async function salvarDependente(vendaId, btn) {
+  const g = id => (document.getElementById(id)?.value||"").trim();
+  const nome=g("ad_nome"), cpf=g("ad_cpf").replace(/\D/g,""), nasc=g("ad_nasc"), sexo=g("ad_sexo"), grau=g("ad_grau"), mae=g("ad_mae");
+  if (!nome) return toast("Informe o nome do dependente.","bad");
+  if (cpf.length!==11) return toast("CPF deve ter 11 dígitos.","bad");
+  if (!nasc) return toast("Informe a data de nascimento.","bad");
+  btn.disabled=true; btn.textContent="Salvando…";
+  try {
+    const r = await api(`/api/vendas/${vendaId}/dependentes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({nome,cpf,nascimento:nasc,sexo,grau,mae})});
+    if (r.erro) throw new Error(r.erro);
+    toast(`"${nome}" adicionado à venda.`,"ok");
+    await detalhe(vendaId); carregar();
+  } catch(e){ toast("Falha ao adicionar: "+e.message,"bad"); btn.disabled=false; btn.textContent="Salvar"; }
+}
+
+async function incluirPendentes(vendaId, btn) {
+  if (!confirm("Incluir os dependentes pendentes na Medicar?\n\nSó funciona se o titular já tiver matrícula emitida (inclusão aprovada). Se ainda estiver em análise, o sistema avisa e não envia nada.")) return;
+  btn.disabled=true; const t=btn.textContent; btn.textContent="Incluindo…";
+  try {
+    const r = await api(`/api/vendas/${vendaId}/incluir-dependentes`,{method:"POST"});
+    if (r.erro) throw new Error(r.erro);
+    const falhas = (r.dependentes||[]).filter(d=>!d.ok);
+    toast(falhas.length? `Parcial: ${falhas.length} dependente(s) falharam. Veja o erro em cada um.` : "Dependentes enviados à Medicar (acesso após aprovação).", falhas.length?"bad":"ok");
+    await detalhe(vendaId); carregar();
+  } catch(e){ toast(e.message,"bad"); btn.disabled=false; btn.textContent=t; }
+}
+
 async function detalhe(id) {
   const v = await api(`/api/vendas/${id}`);
-  const podeRemoverDep = ME.papel==="admin" && v.tipo_pessoa!=="juridica" && v.status_liberacao!=="liberado";
-  const deps = v.dependentes.map(d => `<li>${d.nome} — ${META.graus?.[d.grau_parentesco]||d.grau_parentesco}${d.cpf?` <span class="muted mono" style="font-size:12px">CPF ${d.cpf}</span>`:' <span class="badge amber">sem CPF</span>'} ${d.liberado?'<span class="badge green">liberado</span>':''} ${d.protheus_erro?`<span class="badge red">erro</span>`:''}${podeRemoverDep && !d.liberado?` <button class="btn sm icon danger" title="Remover este dependente da venda" aria-label="Remover dependente" onclick="removerDependente(${v.id},${d.id},'${(d.nome||'').replace(/'/g,"\\'")}',this)">🗑</button>`:''}</li>`).join("") || "<li class='muted'>Sem dependentes</li>";
+  const ehAdminPF = ME.papel==="admin" && v.tipo_pessoa!=="juridica";
+  const temPendentes = (v.dependentes||[]).some(d => !d.liberado);
+  const deps = v.dependentes.map(d => `<li>${d.nome} — ${META.graus?.[d.grau_parentesco]||d.grau_parentesco}${d.cpf?` <span class="muted mono" style="font-size:12px">CPF ${d.cpf}</span>`:' <span class="badge amber">sem CPF</span>'} ${d.liberado?'<span class="badge green">liberado</span>':'<span class="badge gray">a incluir</span>'} ${d.protheus_erro?`<span class="badge red">erro</span>`:''}${ehAdminPF && !d.liberado?` <button class="btn sm icon danger" title="Remover este dependente da venda" aria-label="Remover dependente" onclick="removerDependente(${v.id},${d.id},'${(d.nome||'').replace(/'/g,"\\'")}',this)">🗑</button>`:''}</li>`).join("") || "<li class='muted'>Sem dependentes</li>";
   const cob = v.cobrancas.map(c => `<tr><td>${fmtData(c.due_date)}</td><td>${BRL(c.value)}</td><td>${badge(COB_BADGE,c.status)}</td></tr>`).join("");
   document.getElementById("modalBox").innerHTML = `
     <h2 style="margin-top:0">${v.titular_nome}</h2>
@@ -870,6 +921,10 @@ async function detalhe(id) {
     ${v.bloqueado?`<p>🔒 Bloqueado em ${fmtData(v.bloqueio_data)} — ${META.motivosBloqueio?.[v.bloqueio_motivo]||v.bloqueio_motivo} <button class="btn sm primary" style="margin-left:8px" onclick="desbloquear(${v.id},this)">Desbloquear</button></p>`:""}
     ${v.desbloqueio_em?`<p class="muted">✅ Desbloqueado em ${fmtData(v.desbloqueio_em)}</p>`:""}
     <h3 style="margin-bottom:6px">${v.tipo_pessoa==="juridica"?"Vidas (colaboradores)":"Dependentes"}</h3><ul>${deps}</ul>
+    ${ehAdminPF?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin:-4px 0 4px">
+      <button class="btn sm" onclick="abrirAddDependente(${v.id})">➕ Adicionar dependente</button>
+      ${temPendentes?`<button class="btn sm primary" onclick="incluirPendentes(${v.id},this)">Incluir pendentes na Medicar</button>`:""}
+    </div>`:""}
     ${cob?`<h3 style="margin-bottom:6px">Cobranças</h3><table>${cob}</table>`:""}
     <div style="margin-top:18px" class="right"><button class="btn" onclick="fecharModal()">Fechar</button></div>`;
   document.getElementById("modalBg").classList.add("show");

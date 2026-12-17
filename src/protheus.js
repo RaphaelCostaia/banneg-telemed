@@ -267,6 +267,41 @@ export async function liberarVenda(venda, dependentes = []) {
 }
 
 /**
+ * Inclui dependentes PENDENTES numa família JÁ EXISTENTE (titular já com matrícula na Medicar).
+ * NUNCA reenvia o titular nem cria protocolo de "nova família".
+ * Se o titular ainda não tem matrícula (inclusão em análise), lança erro com .titularPendente=true,
+ * evitando o reenvio que a Medicar recusa como "duplicidade".
+ */
+export async function incluirDependentes(venda, dependentes = []) {
+  const depsPend = dependentes.filter((d) => !d.liberado);
+  if (cfg.dryRun) {
+    return { matric: "DRYRUN-MATRIC", titularJaExistia: true,
+      dependentes: depsPend.map((d) => ({ id: d.id, nome: d.nome, ok: true })), dryRun: true };
+  }
+  const token = await getToken();
+  const matric = await obterMatricula(venda.titular_cpf);
+  if (!matric) {
+    const err = new Error("Titular ainda sem matrícula na Medicar (inclusão em análise). Só é possível incluir dependentes após a aprovação do titular.");
+    err.titularPendente = true;
+    throw err;
+  }
+  const mapDep = (dep) => ({
+    nome: dep.nome, nascimento: dep.nascimento, grau: dep.grau_parentesco,
+    estciv: dep.estciv, sexo: dep.sexo, cpf: dep.cpf, mae: dep.mae,
+  });
+  const resultados = [];
+  for (const dep of depsPend) {
+    try {
+      await incluirBeneficiario(token, bodyDependente(matric, mapDep(dep)));
+      resultados.push({ id: dep.id, nome: dep.nome, ok: true });
+    } catch (e) {
+      resultados.push({ id: dep.id, nome: dep.nome, ok: false, erro: e.message });
+    }
+  }
+  return { matric, titularJaExistia: true, dependentes: resultados, dryRun: false };
+}
+
+/**
  * Libera uma venda de EMPRESA (PME): cada vida (colaborador) é incluída como titular/nova família
  * (um protocolo por vida). A inclusão é protocolar (aguarda análise da Medicar).
  */
