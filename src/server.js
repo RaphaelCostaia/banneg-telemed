@@ -1222,8 +1222,9 @@ app.delete("/api/vendas/:id/dependentes/:depId", (req, res) => {
 // Só grava no sistema; a inclusão na Medicar é feita depois por /incluir-dependentes.
 app.post("/api/vendas/:id/dependentes", (req, res) => {
   try {
-    if (req.usuario?.papel !== "admin")
-      return res.status(403).json({ erro: "Apenas administradores podem adicionar dependentes." });
+    // só grava dados (reversível); admin pelo painel ou integração (N8N/operação) pela chave de API.
+    if (req.usuario?.papel !== "admin" && req.usuario?.papel !== "integracao")
+      return res.status(403).json({ erro: "Sem permissão para adicionar dependentes." });
     const vendaId = Number(req.params.id);
     const venda = qVenda.get(vendaId);
     if (!venda) return res.status(404).json({ erro: "Venda não encontrada." });
