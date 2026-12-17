@@ -1261,8 +1261,9 @@ app.post("/api/vendas/:id/dependentes", (req, res) => {
 // Nunca reenvia o titular. Se o titular ainda não tem matrícula -> 409 (aguardar aprovação).
 app.post("/api/vendas/:id/incluir-dependentes", async (req, res) => {
   try {
-    if (req.usuario?.papel !== "admin")
-      return res.status(403).json({ erro: "Apenas administradores podem incluir dependentes." });
+    // mesma operação que a liberação automática faz; admin pelo painel ou integração (N8N/operação).
+    if (req.usuario?.papel !== "admin" && req.usuario?.papel !== "integracao")
+      return res.status(403).json({ erro: "Sem permissão para incluir dependentes." });
     const vendaId = Number(req.params.id);
     const venda = qVenda.get(vendaId);
     if (!venda) return res.status(404).json({ erro: "Venda não encontrada." });
